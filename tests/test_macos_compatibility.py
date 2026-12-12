@@ -184,4 +184,6 @@ def test_macos_setup_script_lf_and_commands() -> None:
     text = raw.decode("utf-8")
     assert "scripts/download_models.py" in text
     assert "requirements.txt" in text
+    assert "certifi" in text
+    assert "SSL_CERT_FILE" in text
     assert "pytest" in text

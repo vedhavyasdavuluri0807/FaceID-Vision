@@ -50,7 +50,21 @@ fi
 
 echo "Installing dependencies..."
 .venv/bin/python -m pip install --upgrade pip
-.venv/bin/pip install -r requirements.txt
+.venv/bin/pip install --upgrade -r requirements.txt
+
+echo "Verifying NumPy / OpenCV ABI and TLS certificate bundle..."
+CERT_PATH="$(.venv/bin/python -c 'import certifi, ssl, cv2, numpy; ssl.create_default_context(cafile=certifi.where()); print(certifi.where())')"
+export SSL_CERT_FILE="${CERT_PATH}"
+export REQUESTS_CA_BUNDLE="${CERT_PATH}"
+echo "Using certifi CA bundle: ${CERT_PATH}"
+.venv/bin/python -c 'import cv2, numpy; print(f"OpenCV {cv2.__version__} + NumPy {numpy.__version__} OK")'
+
+# If using python.org macOS installer and system cert script exists, remind user if needed
+PY_VER_SHORT="$("${PYTHON_BIN}" -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
+CERT_CMD="/Applications/Python ${PY_VER_SHORT}/Install Certificates.command"
+if [[ -f "${CERT_CMD}" ]]; then
+  echo "Note: Found '${CERT_CMD}'. FaceID Vision uses certifi directly; you may also run it if system Python lacks root CAs."
+fi
 
 echo "Downloading and verifying official YuNet & SFace ONNX models..."
 .venv/bin/python scripts/download_models.py

@@ -1,13 +1,14 @@
-# Core Vision & Numerics
-opencv-contrib-python==4.10.0.84
-numpy==1.26.4
+# Core Vision & Numerics (NumPy 2.x ABI matched across Windows, macOS ARM64 & Intel)
+opencv-contrib-python==4.12.0.88
+numpy==2.2.6
 
 # Desktop UI
 PySide6==6.8.1
 
-# Cloud Sync & Configuration
+# Cloud Sync, TLS Trust & Configuration
 supabase==2.34.1
 python-dotenv==1.0.1
+certifi>=2024.8.30
 
 # Cryptography
 cryptography==44.0.0

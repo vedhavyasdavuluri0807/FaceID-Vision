@@ -21,7 +21,10 @@ try {
 
     Write-Host "Installing Python dependencies..." -ForegroundColor Cyan
     .\.venv\Scripts\python.exe -m pip install --upgrade pip
-    .\.venv\Scripts\pip.exe install -r requirements.txt
+    .\.venv\Scripts\pip.exe install --upgrade -r requirements.txt
+
+    Write-Host "Verifying OpenCV, NumPy ABI, and TLS CA bundle..." -ForegroundColor Cyan
+    .\.venv\Scripts\python.exe -c "import certifi, ssl, cv2, numpy; ssl.create_default_context(cafile=certifi.where()); print(f'OpenCV {cv2.__version__} + NumPy {numpy.__version__} OK')"
 
     Write-Host "Downloading and verifying official YuNet & SFace ONNX models..." -ForegroundColor Cyan
     .\.venv\Scripts\python.exe scripts\download_models.py
