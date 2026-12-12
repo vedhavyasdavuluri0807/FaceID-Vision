@@ -45,6 +45,8 @@ class YuNetDetector:
             score_threshold,
             nms_threshold,
             top_k,
+            cv2.dnn.DNN_BACKEND_OPENCV,
+            cv2.dnn.DNN_TARGET_CPU,
         )
 
     def set_thresholds(self, score_threshold: float, nms_threshold: float) -> None:

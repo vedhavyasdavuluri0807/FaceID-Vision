@@ -1,6 +1,6 @@
-# FaceID Vision — v0.1.0
+# FaceID Vision — v0.1.2
 
-Offline-first facial recognition desktop application for Windows 11 with AES-256-GCM encrypted Supabase synchronization.
+Offline-first facial recognition desktop application for **Windows 11** and **macOS (Apple Silicon ARM64 & Intel)** with AES-256-GCM encrypted Supabase synchronization.
 
 > **Important Notice:** FaceID Vision is designed for local identification assistance and personalization. It is **not** security-grade authentication and does not enforce hardware depth/liveness anti-spoofing.
 
@@ -11,17 +11,17 @@ Offline-first facial recognition desktop application for Windows 11 with AES-256
 - **Offline-First CPU Inference:** Real-time 720p webcam detection and recognition using OpenCV **YuNet** (`face_detection_yunet_2023mar.onnx`) and **SFace** (`face_recognition_sface_2021dec.onnx`), with zero GPU dependency.
 - **Responsive Multi-Face Tracking:** Dedicated camera capture (`CameraWorker`), inference (`InferenceWorker`), synchronization (`SyncWorker`), and UI threads using a single-slot `LatestFrameBuffer` that drops stale frames and tracks rapid head movements without bounding-box smoothing lag.
 - **Privacy by Architecture:**
-  - Zero raw facial photographs stored locally or in the cloud—only 128-D mathematical embeddings.
-  - Explicit informed consent required before registration (`consent_records`).
+  - Zero raw plaintext facial photographs stored locally or in the cloud—embeddings and optional profile photos are encrypted locally with AES-256-GCM before caching or upload.
+  - Explicit informed consent required before registration (`consent_records`), plus separate explicit consent for optional profile photos.
   - Unknown faces are labeled `Unknown` and are never automatically enrolled.
   - Zero cloud camera streaming, zero telemetry, and zero default recognition history logs.
-  - Instant consent withdrawal and profile deletion synced across devices.
-- **Authenticated Encryption & Windows DPAPI:**
-  - Facial embeddings encrypted with **AES-256-GCM**, unique 96-bit nonces, and canonical AAD metadata binding (`user_id`, `profile_id`, `embedding_id`, `model_version`).
-  - Local Data Encryption Key (DEK), Supabase tokens, and device identity sealed with **Windows DPAPI** (`CryptProtectData`).
-  - Cross-device key provisioning and recovery via a zero-knowledge passphrase-wrapped DEK vault (`PBKDF2-HMAC-SHA256` 600,000 iterations + AES-256-GCM).
+  - Instant consent withdrawal and profile/photo deletion synced across devices.
+- **Authenticated Encryption & OS Keystore:**
+  - Facial embeddings and optional profile photos encrypted with **AES-256-GCM**, unique 96-bit nonces, and canonical AAD metadata binding (`user_id`, `profile_id`, `embedding_id`/`photo_id`).
+  - Local Data Encryption Key (DEK), Supabase tokens, and device identity sealed with **Windows DPAPI** (`CryptProtectData`) on Windows or **Apple Keychain** (`/usr/bin/security`) on macOS.
+  - Cross-device & cross-OS (Windows ↔ macOS) key provisioning and recovery via a zero-knowledge passphrase-wrapped DEK vault (`PBKDF2-HMAC-SHA256` 600,000 iterations + AES-256-GCM).
 - **Supabase Integration (No Service-Role Key):**
-  - Email & password authentication with strict Row Level Security (`auth.uid() = user_id`) on every table.
+  - Email & password authentication with strict Row Level Security (`auth.uid() = user_id`), JWT session-bound device authorization, and private `FaceID-Visionimages` Storage policies.
 
 ---
 
@@ -33,7 +33,7 @@ Offline-first facial recognition desktop application for Windows 11 with AES-256
 4. **Register Face** — Explicit consent gate + 5-sample multi-angle capture with sharpness/face-size validation and UUID assignment.
 5. **Registered Profiles** — Search/filter profiles, withdraw consent, or permanently delete profiles.
 6. **Cloud Synchronization** — Manual sync, automatic background sync interval, offline change queue inspector, and model compatibility status.
-7. **Authorized Devices** — Current DPAPI device identity, active devices list, and remote device revocation.
+7. **Authorized Devices** — Current OS keystore-sealed device identity, active devices list, and remote device revocation.
 8. **Settings** — Camera index, SFace/YuNet thresholds, re-embedding interval, offline authorization window (`FACEID_OFFLINE_POLICY_HOURS`), and offline revocation documentation.
 
 ---
@@ -72,7 +72,9 @@ FaceID-Vision/
 │   └── 001_initial_schema.sql   # Complete Supabase SQL Editor migration + RLS
 ├── scripts/
 │   ├── setup.ps1                # Windows automated setup script
+│   ├── setup.sh                 # macOS (Apple Silicon & Intel) automated setup script
 │   ├── download_models.py       # Download & verify YuNet + SFace ONNX models
+│   ├── live_webcam_test.py      # Interactive live webcam telemetry test
 │   └── benchmark.py             # Hardware CPU latency benchmark
 ├── docs/
 │   ├── MODEL_LICENSES.md        # YuNet (MIT) & SFace (Apache-2.0) attribution
@@ -87,15 +89,17 @@ FaceID-Vision/
 
 ---
 
-## Setup & Installation (Windows 11)
+## Setup & Installation
 
-### 1. Automated Setup
+### Windows 11
+
+#### 1. Automated Setup
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\setup.ps1
 ```
 
-### 2. Manual Setup
+#### 2. Manual Setup
 
 ```powershell
 py -3.12 -m venv .venv
@@ -104,7 +108,37 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe scripts\download_models.py
 ```
 
-### 3. Configure `.env`
+---
+
+### macOS (Apple Silicon ARM64 & Intel x86_64)
+
+- Local secrets are stored in **Apple Keychain** (login Keychain via `/usr/bin/security`).
+- Application data and encrypted caches are stored in `~/Library/Application Support/FaceID-Vision/`.
+- Webcam capture uses **AVFoundation** (`CAP_AVFOUNDATION`).
+
+#### 1. Automated Setup
+
+```bash
+chmod +x scripts/setup.sh
+./scripts/setup.sh
+```
+
+#### 2. Manual Setup
+
+```bash
+python3.12 -m venv .venv
+./.venv/bin/python -m pip install --upgrade pip
+./.venv/bin/pip install -r requirements.txt
+./.venv/bin/python scripts/download_models.py
+```
+
+#### 3. macOS Camera Permissions
+
+On first camera launch, macOS prompts to allow camera access for your terminal app (Terminal / iTerm2 / VS Code) or Python bundle. If denied or skipped, enable access in **System Settings → Privacy & Security → Camera**, then restart the app.
+
+---
+
+### Configure `.env` (Windows & macOS)
 
 Copy `.env.example` to `.env` and fill in your Supabase project details (never use a `service_role` key):
 
@@ -114,7 +148,7 @@ SUPABASE_PUBLISHABLE_KEY=sb_publishable_your_key_here
 SUPABASE_STORAGE_BUCKET=FaceID-Visionimages
 ```
 
-### 4. Apply Supabase SQL Migrations
+### Apply Supabase SQL Migrations
 
 1. Open your Supabase Dashboard → **SQL Editor**.
 2. Execute [`supabase/migrations/001_initial_schema.sql`](supabase/migrations/001_initial_schema.sql).
@@ -127,24 +161,40 @@ SUPABASE_STORAGE_BUCKET=FaceID-Visionimages
 
 ### Launch Desktop Application
 
+**Windows:**
 ```powershell
 .\.venv\Scripts\python.exe main.py
+```
+
+**macOS:**
+```bash
+./.venv/bin/python main.py
 ```
 
 ### Run Automated Tests
 
 ```powershell
+# Windows
 .\.venv\Scripts\python.exe -m pytest -v
 ```
 
-### Run Live Laptop Webcam Test (Interactive or Timed)
+```bash
+# macOS
+./.venv/bin/python -m pytest -v
+```
+
+### Run Live Webcam Test (Interactive or Timed)
 
 ```powershell
-# Interactive preview with real-time Camera/Display/Detection FPS, latency, CPU, RAM & dropped frames
+# Windows
 .\.venv\Scripts\python.exe scripts\live_webcam_test.py
-
-# Timed 10-second live webcam telemetry run
 .\.venv\Scripts\python.exe scripts\live_webcam_test.py --duration 10
+```
+
+```bash
+# macOS
+./.venv/bin/python scripts/live_webcam_test.py
+./.venv/bin/python scripts/live_webcam_test.py --duration 10
 ```
 
 ### Measure Synthetic CPU Inference Latency

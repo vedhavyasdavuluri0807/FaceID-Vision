@@ -1,4 +1,4 @@
-"""Windows DPAPI-backed local keystore for encryption keys, sessions, and device identity."""
+"""Cross-platform local keystore using Windows DPAPI or Apple Keychain."""
 
 from __future__ import annotations
 
@@ -11,13 +11,19 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import socket
+import subprocess
+import sys
+from typing import Callable, Protocol
 import uuid
 
 from faceid_vision.security.crypto import generate_dek, generate_key_id
+from faceid_vision.utils.platform_info import get_platform_info
 
 
 DPAPI_ENTROPY = b"FaceID-Vision-Local-Keystore-v1"
+KEYCHAIN_SERVICE_PREFIX = "com.faceid-vision.keystore"
 
 
 class _DataBlob(ctypes.Structure):
@@ -90,6 +96,147 @@ class DPAPIProtector:
             self._kernel32.LocalFree(out_blob.pbData)
 
 
+class SecretBackend(Protocol):
+    """OS-native secure secret storage backend."""
+
+    @property
+    def backend_name(self) -> str: ...
+    def save_secret(self, slot: str, plaintext: bytes) -> None: ...
+    def load_secret(self, slot: str) -> bytes | None: ...
+    def delete_secret(self, slot: str) -> None: ...
+
+
+class DPAPISecretBackend:
+    """Stores Windows DPAPI-sealed blobs on disk per secret slot."""
+
+    def __init__(self, keystore_dir: Path, protector: DPAPIProtector | None = None) -> None:
+        self.keystore_dir = Path(keystore_dir)
+        self.keystore_dir.mkdir(parents=True, exist_ok=True)
+        self._protector = protector or DPAPIProtector()
+
+    @property
+    def backend_name(self) -> str:
+        return "Windows DPAPI"
+
+    def _slot_path(self, slot: str) -> Path:
+        return self.keystore_dir / f"{slot}.dpapi"
+
+    def save_secret(self, slot: str, plaintext: bytes) -> None:
+        path = self._slot_path(slot)
+        protected = self._protector.protect(plaintext)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_bytes(protected)
+        tmp.replace(path)
+
+    def load_secret(self, slot: str) -> bytes | None:
+        path = self._slot_path(slot)
+        if not path.exists():
+            return None
+        return self._protector.unprotect(path.read_bytes())
+
+    def delete_secret(self, slot: str) -> None:
+        self._slot_path(slot).unlink(missing_ok=True)
+
+
+class AppleKeychainSecretBackend:
+    """Stores secrets inside the macOS user Keychain via /usr/bin/security (no plaintext files)."""
+
+    ERR_SEC_ITEM_NOT_FOUND = 44
+
+    def __init__(
+        self,
+        service_scope: str = "default",
+        runner: Callable[..., subprocess.CompletedProcess] | None = None,
+        security_bin: str = "/usr/bin/security",
+    ) -> None:
+        self.service_name = f"{KEYCHAIN_SERVICE_PREFIX}.{service_scope}"
+        self._runner = runner or subprocess.run
+        self._security_bin = security_bin
+
+    @property
+    def backend_name(self) -> str:
+        return "Apple Keychain"
+
+    def save_secret(self, slot: str, plaintext: bytes) -> None:
+        # Base64 contains only [A-Za-z0-9+/=] and is passed via stdin (-i) so it never appears in ps argv
+        encoded = base64.b64encode(plaintext).decode("ascii")
+        cmd = f'add-generic-password -U -a "{slot}" -s "{self.service_name}" -w "{encoded}"\n'
+        proc = self._runner(
+            [self._security_bin, "-i"],
+            input=cmd,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(
+                f"Apple Keychain write failed for '{slot}': {proc.stderr.strip() or proc.stdout.strip()}"
+            )
+
+    def load_secret(self, slot: str) -> bytes | None:
+        proc = self._runner(
+            [
+                self._security_bin,
+                "find-generic-password",
+                "-a",
+                slot,
+                "-s",
+                self.service_name,
+                "-w",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode == self.ERR_SEC_ITEM_NOT_FOUND:
+            return None
+        if proc.returncode != 0:
+            stderr = (proc.stderr or "").lower()
+            if "could not be found" in stderr:
+                return None
+            raise RuntimeError(
+                f"Apple Keychain read failed for '{slot}': {(proc.stderr or '').strip()}"
+            )
+        raw_b64 = (proc.stdout or "").strip()
+        if not raw_b64:
+            return None
+        return base64.b64decode(raw_b64)
+
+    def delete_secret(self, slot: str) -> None:
+        proc = self._runner(
+            [
+                self._security_bin,
+                "delete-generic-password",
+                "-a",
+                slot,
+                "-s",
+                self.service_name,
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode not in (0, self.ERR_SEC_ITEM_NOT_FOUND):
+            stderr = (proc.stderr or "").lower()
+            if "could not be found" not in stderr:
+                raise RuntimeError(
+                    f"Apple Keychain delete failed for '{slot}': {(proc.stderr or '').strip()}"
+                )
+
+
+def create_default_secret_backend(keystore_dir: Path) -> SecretBackend:
+    """Select the native secret storage backend for the current OS."""
+    info = get_platform_info()
+    if info.is_windows:
+        return DPAPISecretBackend(keystore_dir)
+    if info.is_macos:
+        scope = hashlib.sha256(str(Path(keystore_dir).resolve()).encode("utf-8")).hexdigest()[:12]
+        return AppleKeychainSecretBackend(service_scope=scope)
+    raise RuntimeError(
+        f"Unsupported OS '{info.system_raw}' for native secret protection. Windows DPAPI or Apple Keychain required."
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class DeviceIdentity:
     """Stable local device metadata."""
@@ -100,8 +247,27 @@ class DeviceIdentity:
     platform_name: str
 
 
+def _read_macos_hardware_uuid() -> str | None:
+    """Query IOPlatformUUID on macOS using /usr/sbin/ioreg."""
+    try:
+        proc = subprocess.run(
+            ["/usr/sbin/ioreg", "-rd1", "-c", "IOPlatformExpertDevice"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        if proc.returncode == 0 and proc.stdout:
+            m = re.search(r'"IOPlatformUUID"\s*=\s*"([^"]+)"', proc.stdout)
+            if m:
+                return m.group(1).strip()
+    except OSError:
+        pass
+    return None
+
+
 def _compute_machine_fingerprint_hash() -> str:
-    """Compute a privacy-preserving SHA-256 device fingerprint hash."""
+    """Compute a privacy-preserving SHA-256 device fingerprint hash across Windows & macOS."""
     parts = [
         platform.node(),
         platform.machine(),
@@ -120,48 +286,59 @@ def _compute_machine_fingerprint_hash() -> str:
                 parts.append(str(machine_guid))
         except OSError:
             pass
+    elif sys.platform == "darwin":
+        hw_uuid = _read_macos_hardware_uuid()
+        if hw_uuid:
+            parts.append(hw_uuid)
     raw = "|".join(parts).encode("utf-8")
     return hashlib.sha256(raw).hexdigest()
 
 
 class LocalKeyStore:
-    """Stores DEK, auth session, and device identity encrypted under Windows DPAPI."""
+    """Stores DEK, auth session, and device identity using Windows DPAPI or Apple Keychain."""
 
-    def __init__(self, keystore_dir: Path, protector: DPAPIProtector | None = None) -> None:
+    def __init__(
+        self,
+        keystore_dir: Path,
+        protector: DPAPIProtector | None = None,
+        backend: SecretBackend | None = None,
+    ) -> None:
         self.keystore_dir = Path(keystore_dir)
         self.keystore_dir.mkdir(parents=True, exist_ok=True)
-        self._protector = protector or DPAPIProtector()
-        self._dek_file = self.keystore_dir / "dek.dpapi"
-        self._session_file = self.keystore_dir / "session.dpapi"
-        self._device_file = self.keystore_dir / "device.dpapi"
+        if backend is not None:
+            self._backend = backend
+        elif protector is not None:
+            self._backend = DPAPISecretBackend(self.keystore_dir, protector=protector)
+        else:
+            self._backend = create_default_secret_backend(self.keystore_dir)
 
-    def _write_dpapi_json(self, path: Path, payload: dict) -> None:
+    @property
+    def backend_name(self) -> str:
+        return self._backend.backend_name
+
+    def _write_secret_json(self, slot: str, payload: dict) -> None:
         raw = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
-        protected = self._protector.protect(raw)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_bytes(protected)
-        tmp.replace(path)
+        self._backend.save_secret(slot, raw)
 
-    def _read_dpapi_json(self, path: Path) -> dict | None:
-        if not path.exists():
+    def _read_secret_json(self, slot: str) -> dict | None:
+        raw = self._backend.load_secret(slot)
+        if not raw:
             return None
-        protected = path.read_bytes()
-        raw = self._protector.unprotect(protected)
         return json.loads(raw.decode("utf-8"))
 
     def load_dek(self) -> tuple[str, bytes] | None:
-        """Load the DPAPI-protected Data Encryption Key, if provisioned."""
-        data = self._read_dpapi_json(self._dek_file)
+        """Load the protected Data Encryption Key, if provisioned."""
+        data = self._read_secret_json("dek")
         if not data:
             return None
         return str(data["key_id"]), base64.b64decode(data["dek_b64"])
 
     def save_dek(self, key_id: str, dek: bytes) -> None:
-        """Persist a Data Encryption Key protected by Windows DPAPI."""
+        """Persist a Data Encryption Key in the OS native keystore."""
         if len(dek) != 32:
             raise ValueError("DEK must be 32 bytes.")
-        self._write_dpapi_json(
-            self._dek_file,
+        self._write_secret_json(
+            "dek",
             {
                 "key_id": key_id,
                 "dek_b64": base64.b64encode(dek).decode("ascii"),
@@ -169,7 +346,7 @@ class LocalKeyStore:
         )
 
     def get_or_create_dek(self) -> tuple[str, bytes]:
-        """Load the existing DEK or generate and DPAPI-protect a new one."""
+        """Load the existing DEK or generate and securely store a new one."""
         loaded = self.load_dek()
         if loaded is not None:
             return loaded
@@ -179,20 +356,20 @@ class LocalKeyStore:
         return key_id, dek
 
     def save_session(self, session_data: dict) -> None:
-        """Store Supabase session tokens protected by Windows DPAPI."""
-        self._write_dpapi_json(self._session_file, session_data)
+        """Store Supabase session tokens in the OS native keystore."""
+        self._write_secret_json("session", session_data)
 
     def load_session(self) -> dict | None:
-        """Load DPAPI-protected Supabase session tokens."""
-        return self._read_dpapi_json(self._session_file)
+        """Load protected Supabase session tokens."""
+        return self._read_secret_json("session")
 
     def clear_session(self) -> None:
         """Delete locally cached session tokens."""
-        self._session_file.unlink(missing_ok=True)
+        self._backend.delete_secret("session")
 
     def get_or_create_device_identity(self) -> DeviceIdentity:
-        """Load or create persistent device identity protected by Windows DPAPI."""
-        existing = self._read_dpapi_json(self._device_file)
+        """Load or create persistent device identity protected by OS native keystore."""
+        existing = self._read_secret_json("device")
         if existing:
             return DeviceIdentity(
                 device_id=existing["device_id"],
@@ -201,14 +378,16 @@ class LocalKeyStore:
                 platform_name=existing["platform_name"],
             )
 
+        p_info = get_platform_info()
+        fallback_name = "Mac" if p_info.is_macos else "Windows-PC"
         identity = DeviceIdentity(
             device_id=str(uuid.uuid4()),
-            device_name=socket.gethostname() or "Windows-PC",
+            device_name=socket.gethostname() or fallback_name,
             device_fingerprint_hash=_compute_machine_fingerprint_hash(),
-            platform_name=f"{platform.system()} {platform.release()}",
+            platform_name=p_info.display_label,
         )
-        self._write_dpapi_json(
-            self._device_file,
+        self._write_secret_json(
+            "device",
             {
                 "device_id": identity.device_id,
                 "device_name": identity.device_name,

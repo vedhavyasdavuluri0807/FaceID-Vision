@@ -7,6 +7,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from dotenv import load_dotenv
 
+from faceid_vision.utils.platform_info import default_app_data_dir, get_platform_info
+
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -134,7 +136,9 @@ class AppConfig:
         """Build AppConfig by loading .env and environment variables."""
         load_environment(env_path)
         root = Path(base_dir) if base_dir else PROJECT_ROOT
-        data_dir = Path(os.getenv("FACEID_DATA_DIR", str(root / "data")))
+        p_info = get_platform_info()
+        default_data = default_app_data_dir(root, platform_info=p_info)
+        data_dir = Path(os.getenv("FACEID_DATA_DIR", str(default_data)))
         models_dir = Path(os.getenv("FACEID_MODELS_DIR", str(root / "models")))
 
         supabase_url = os.getenv("SUPABASE_URL", "").strip()

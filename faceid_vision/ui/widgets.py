@@ -21,6 +21,7 @@ from faceid_vision.ui.theme import (
     TEXT_SECONDARY,
     WARNING_AMBER,
 )
+from faceid_vision.utils.platform_info import ui_font_family
 from faceid_vision.vision.pipeline import FaceAnnotation
 
 
@@ -170,7 +171,7 @@ class VideoCanvasWidget(QWidget):
 
         if self._image is None:
             painter.setPen(QColor(MUTED_GRAY))
-            painter.setFont(QFont("Segoe UI", 12))
+            painter.setFont(QFont(ui_font_family(), 12))
             painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, self._placeholder)
             return
 
@@ -196,7 +197,7 @@ class VideoCanvasWidget(QWidget):
             painter.drawRoundedRect(QRectF(rx, ry, rw, rh), 6, 6)
 
         # Draw live recognition annotations
-        font = QFont("Segoe UI", 10, QFont.Weight.DemiBold)
+        font = QFont(ui_font_family(), 10, QFont.Weight.DemiBold)
         painter.setFont(font)
         fm = painter.fontMetrics()
 

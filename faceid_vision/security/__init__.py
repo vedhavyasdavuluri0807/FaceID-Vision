@@ -17,9 +17,12 @@ from faceid_vision.security.crypto import (
     wrap_dek_with_passphrase,
 )
 from faceid_vision.security.keystore import (
-    DeviceIdentity,
+    AppleKeychainSecretBackend,
     DPAPIProtector,
+    DPAPISecretBackend,
+    DeviceIdentity,
     LocalKeyStore,
+    SecretBackend,
 )
 
 __all__ = [
@@ -37,7 +40,10 @@ __all__ = [
     "unwrap_dek_with_passphrase",
     "validate_recovery_passphrase",
     "wrap_dek_with_passphrase",
+    "AppleKeychainSecretBackend",
     "DeviceIdentity",
     "DPAPIProtector",
+    "DPAPISecretBackend",
     "LocalKeyStore",
+    "SecretBackend",
 ]

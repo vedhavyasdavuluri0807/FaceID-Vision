@@ -30,7 +30,12 @@ class SFaceRecognizer:
         if not self.model_path.exists():
             raise FileNotFoundError(f"SFace model not found at {self.model_path}")
         self.model_version = model_version
-        self._recognizer = cv2.FaceRecognizerSF.create(str(self.model_path), "")
+        self._recognizer = cv2.FaceRecognizerSF.create(
+            str(self.model_path),
+            "",
+            cv2.dnn.DNN_BACKEND_OPENCV,
+            cv2.dnn.DNN_TARGET_CPU,
+        )
 
     def extract_embedding(self, frame_bgr: np.ndarray, raw_yunet_row: np.ndarray) -> np.ndarray:
         """Align face via YuNet landmarks, normalize extreme lighting, and extract 128-D embedding."""

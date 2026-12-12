@@ -18,7 +18,9 @@ if str(PROJECT_ROOT) not in sys.path:
 from faceid_vision.config import AppConfig
 from faceid_vision.models_manager import ensure_models
 from faceid_vision.vision.detector import YuNetDetector
+from faceid_vision.vision.pipeline import configure_opencv_runtime
 from faceid_vision.vision.recognizer import SFaceRecognizer
+from faceid_vision.workers.camera_worker import preferred_camera_backends
 
 
 def main() -> int:
@@ -29,6 +31,7 @@ def main() -> int:
 
     cfg = AppConfig.from_env()
     ensure_models(cfg.models_dir)
+    tuning = configure_opencv_runtime()
     detector = YuNetDetector(cfg.yunet_path)
     recognizer = SFaceRecognizer(cfg.sface_path)
 
@@ -39,9 +42,15 @@ def main() -> int:
 
     cap = None
     if args.use_webcam:
-        cap = cv2.VideoCapture(cfg.camera_index, cv2.CAP_DSHOW)
-        cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
-        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
+        for backend in preferred_camera_backends():
+            candidate = cv2.VideoCapture(cfg.camera_index, backend)
+            if candidate.isOpened():
+                cap = candidate
+                cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
+                cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
+                break
+            candidate.release()
+    print(f"Runtime tuning: {tuning}")
 
     rng = np.random.default_rng(0)
     synthetic = rng.integers(0, 255, size=(720, 1280, 3), dtype=np.uint8)

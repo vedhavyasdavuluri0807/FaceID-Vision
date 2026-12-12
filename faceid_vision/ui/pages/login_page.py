@@ -92,7 +92,7 @@ class LoginPage(QWidget):
         btn_row.addWidget(self.sign_out_btn)
         auth_layout.addLayout(btn_row)
 
-        self.offline_btn = QPushButton("Continue Offline (Local DPAPI Vault)")
+        self.offline_btn = QPushButton("Continue Offline (Local Keystore)")
         self.offline_btn.setProperty("class", "secondary-btn")
         auth_layout.addWidget(self.offline_btn)
 
@@ -111,7 +111,7 @@ class LoginPage(QWidget):
         key_title = QLabel("Cross-Device Encryption Key (AES-256-GCM)")
         key_title.setProperty("class", "section-title")
         key_desc = QLabel(
-            "Your local Data Encryption Key (DEK) is sealed with Windows DPAPI on this PC. "
+            "Your local Data Encryption Key (DEK) is sealed with your OS keystore (Windows DPAPI or Apple Keychain). "
             "To restore profiles on a new device, wrap or unwrap your DEK using a recovery passphrase "
             "(zero-knowledge to Supabase)."
         )

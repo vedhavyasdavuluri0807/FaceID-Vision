@@ -3,12 +3,25 @@
 from __future__ import annotations
 
 from collections import deque
+import os
 import threading
 import time
 
 import cv2
 import numpy as np
 from PySide6.QtCore import QThread, Signal
+
+from faceid_vision.utils.platform_info import PlatformInfo, get_platform_info
+
+
+def preferred_camera_backends(platform_info: PlatformInfo | None = None) -> tuple[int, ...]:
+    """Select platform-native OpenCV camera capture backends."""
+    info = platform_info or get_platform_info()
+    if info.is_windows:
+        return (cv2.CAP_DSHOW, cv2.CAP_ANY)
+    if info.is_macos:
+        return (cv2.CAP_AVFOUNDATION, cv2.CAP_ANY)
+    return (cv2.CAP_ANY,)
 
 
 class LatestFrameBuffer:
@@ -87,7 +100,12 @@ class CameraWorker(QThread):
         self.wait(2500)
 
     def _open_capture(self) -> cv2.VideoCapture | None:
-        for backend in (cv2.CAP_DSHOW, cv2.CAP_ANY):
+        info = get_platform_info()
+        if info.is_macos:
+            # Ensure OpenCV prompts for macOS AVFoundation camera permission if not yet granted
+            os.environ.setdefault("OPENCV_AVFOUNDATION_SKIP_AUTH", "0")
+
+        for backend in preferred_camera_backends(info):
             cap = cv2.VideoCapture(self.camera_index, backend)
             if cap.isOpened():
                 cap.set(cv2.CAP_PROP_FRAME_WIDTH, float(self.width))
@@ -100,25 +118,42 @@ class CameraWorker(QThread):
 
     def run(self) -> None:
         self._stop_event.clear()
+        info = get_platform_info()
         cap = self._open_capture()
         if cap is None:
-            self.camera_status.emit(
-                False,
-                f"Unable to open camera index {self.camera_index}. Check webcam permissions or index.",
-            )
+            if info.is_macos:
+                self.camera_status.emit(
+                    False,
+                    f"Unable to open macOS camera index {self.camera_index} via AVFoundation. "
+                    "Grant Camera access in System Settings -> Privacy & Security -> Camera.",
+                )
+            else:
+                self.camera_status.emit(
+                    False,
+                    f"Unable to open camera index {self.camera_index}. Check webcam permissions or index.",
+                )
             return
 
         actual_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
         actual_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-        self.camera_status.emit(True, f"Camera active ({actual_w}x{actual_h})")
+        self.camera_status.emit(True, f"Camera active ({actual_w}x{actual_h} · {info.camera_backend_label})")
 
         timestamps: deque[float] = deque(maxlen=30)
+        consecutive_failures = 0
         try:
             while not self._stop_event.is_set():
                 ok, frame = cap.read()
                 if not ok or frame is None:
+                    consecutive_failures += 1
+                    if info.is_macos and consecutive_failures >= 50:
+                        self.camera_status.emit(
+                            False,
+                            "macOS camera frames blocked. Enable Camera permission in System Settings -> Privacy & Security -> Camera.",
+                        )
+                        break
                     time.sleep(0.01)
                     continue
+                consecutive_failures = 0
 
                 now = time.perf_counter()
                 timestamps.append(now)

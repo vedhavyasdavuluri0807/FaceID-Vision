@@ -1,4 +1,4 @@
-"""Lightweight Windows process CPU and RAM telemetry using Win32 APIs."""
+"""Cross-platform process CPU and RAM telemetry for Windows and macOS."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import ctypes
 from ctypes import wintypes
 from dataclasses import dataclass
 import os
+import sys
 import time
 
 
@@ -40,7 +41,7 @@ def _ft_to_seconds(ft: _FileTime) -> float:
 
 
 class ProcessMonitor:
-    """Samples current process CPU utilization (%) and RAM working set (MB)."""
+    """Samples current process CPU utilization (%) and RAM working set / RSS (MB)."""
 
     def __init__(self) -> None:
         self._cpu_count = max(1, os.cpu_count() or 1)
@@ -69,22 +70,32 @@ class ProcessMonitor:
         return time.process_time()
 
     def _read_ram_mb(self) -> float:
-        if os.name != "nt":
+        if os.name == "nt":
+            kernel32 = ctypes.windll.kernel32
+            kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+            kernel32.K32GetProcessMemoryInfo.argtypes = [
+                wintypes.HANDLE,
+                ctypes.POINTER(_ProcessMemoryCounters),
+                wintypes.DWORD,
+            ]
+            kernel32.K32GetProcessMemoryInfo.restype = wintypes.BOOL
+            handle = kernel32.GetCurrentProcess()
+            pmc = _ProcessMemoryCounters()
+            pmc.cb = ctypes.sizeof(pmc)
+            if kernel32.K32GetProcessMemoryInfo(handle, ctypes.byref(pmc), pmc.cb):
+                return pmc.WorkingSetSize / (1024.0 * 1024.0)
             return 0.0
-        kernel32 = ctypes.windll.kernel32
-        kernel32.GetCurrentProcess.restype = wintypes.HANDLE
-        kernel32.K32GetProcessMemoryInfo.argtypes = [
-            wintypes.HANDLE,
-            ctypes.POINTER(_ProcessMemoryCounters),
-            wintypes.DWORD,
-        ]
-        kernel32.K32GetProcessMemoryInfo.restype = wintypes.BOOL
-        handle = kernel32.GetCurrentProcess()
-        pmc = _ProcessMemoryCounters()
-        pmc.cb = ctypes.sizeof(pmc)
-        if kernel32.K32GetProcessMemoryInfo(handle, ctypes.byref(pmc), pmc.cb):
-            return pmc.WorkingSetSize / (1024.0 * 1024.0)
-        return 0.0
+
+        try:
+            import resource
+
+            maxrss = float(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+            # macOS reports ru_maxrss in bytes; Linux reports kilobytes
+            if sys.platform == "darwin":
+                return maxrss / (1024.0 * 1024.0)
+            return maxrss / 1024.0
+        except Exception:
+            return 0.0
 
     def sample(self) -> ProcessStats:
         now = time.perf_counter()

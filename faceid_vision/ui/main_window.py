@@ -36,7 +36,7 @@ from faceid_vision.ui.pages import (
 )
 from faceid_vision.ui.theme import APP_STYLESHEET, COBALT_BLUE, TEXT_SECONDARY
 from faceid_vision.ui.widgets import StatusPill
-from faceid_vision.utils import ProcessMonitor
+from faceid_vision.utils import ProcessMonitor, get_platform_info
 from faceid_vision.vision.pipeline import FaceRecognitionPipeline, FrameInferenceResult
 from faceid_vision.workers import CameraWorker, InferenceWorker, LatestFrameBuffer, SyncWorker
 
@@ -123,9 +123,10 @@ class MainWindow(QMainWindow):
         side_layout.setContentsMargins(16, 20, 16, 16)
         side_layout.setSpacing(6)
 
+        p_info = get_platform_info()
         brand_title = QLabel("FaceID Vision")
         brand_title.setObjectName("BrandTitle")
-        brand_sub = QLabel(f"v{__version__} · CPU-First Local")
+        brand_sub = QLabel(f"v{__version__} · {p_info.display_label}")
         brand_sub.setObjectName("BrandSub")
         side_layout.addWidget(brand_title)
         side_layout.addWidget(brand_sub)
@@ -151,7 +152,7 @@ class MainWindow(QMainWindow):
             side_layout.addWidget(btn)
 
         side_layout.addStretch(1)
-        footer_note = QLabel("AES-256-GCM · DPAPI\nNo Raw Photos Stored")
+        footer_note = QLabel(f"AES-256-GCM · {self.keystore.backend_name}\nNo Raw Photos Stored")
         footer_note.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px;")
         side_layout.addWidget(footer_note)
         root_layout.addWidget(sidebar)
@@ -207,7 +208,10 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(root_widget)
 
         self.login_page.set_supabase_configured(self.config.has_supabase_config)
-        self.devices_page.set_current_device(self.keystore.get_or_create_device_identity())
+        self.devices_page.set_current_device(
+            self.keystore.get_or_create_device_identity(),
+            self.keystore.backend_name,
+        )
         self.navigate_to("dashboard" if self.gateway and self.gateway.is_authenticated() else "login")
 
     def _connect_signals(self) -> None:
@@ -317,7 +321,9 @@ class MainWindow(QMainWindow):
                         "expires_at": restored.expires_at,
                     }
                 )
-                self.login_page.set_feedback("Restored saved session via Windows DPAPI.")
+                self.login_page.set_feedback(
+                    f"Restored saved session via {self.keystore.backend_name}."
+                )
         except Exception:
             self.keystore.clear_session()
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import os
 import threading
 import time
 
@@ -11,9 +12,31 @@ import numpy as np
 
 from faceid_vision.config import AppConfig
 from faceid_vision.storage.database import DecryptedProfileEmbeddings
+from faceid_vision.utils.platform_info import PlatformInfo, get_platform_info
 from faceid_vision.vision.detector import DetectedFace, YuNetDetector
 from faceid_vision.vision.recognizer import SFaceRecognizer
 from faceid_vision.vision.tracker import FastFaceTracker
+
+
+def configure_opencv_runtime(platform_info: PlatformInfo | None = None) -> dict[str, object]:
+    """Tune OpenCV CPU threading and SIMD/OpenCL settings for Apple Silicon, Intel, and Windows."""
+    info = platform_info or get_platform_info()
+    cv2.setUseOptimized(True)
+    cpu_count = os.cpu_count() or 4
+    if info.is_apple_silicon:
+        # Disable OpenCL on Apple Silicon so ONNX CPU NEON runs without GPU copy overhead
+        if cv2.ocl.haveOpenCL():
+            cv2.ocl.setUseOpenCL(False)
+        threads = max(2, min(6, cpu_count))
+    else:
+        threads = max(2, min(8, cpu_count))
+    cv2.setNumThreads(threads)
+    return {
+        "optimized": bool(cv2.useOptimized()),
+        "threads": int(cv2.getNumThreads()),
+        "opencl": bool(cv2.ocl.useOpenCL()) if cv2.ocl.haveOpenCL() else False,
+        "platform": info.display_label,
+    }
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,6 +89,7 @@ class FaceRecognitionPipeline:
         self._offline_authorized = True
         self._authorization_note = "Offline local mode"
         self._frame_index = 0
+        self.runtime_tuning = configure_opencv_runtime()
 
         self.detector = YuNetDetector(
             model_path=config.yunet_path,

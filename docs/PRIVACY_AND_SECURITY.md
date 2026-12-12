@@ -12,7 +12,7 @@
 ## 2. Biometric Encryption & Key Management
 
 1. **Data Encryption Key (DEK):** A 256-bit random AES key (`os.urandom(32)`) generated locally on first launch.
-2. **Local Secret Sealing (Windows DPAPI):** The DEK, Supabase session tokens, and device identity are sealed under the active Windows user account using `CryptProtectData` (`DPAPIProtector`).
+2. **Local Secret Sealing (Windows DPAPI & Apple Keychain):** On Windows, the DEK, Supabase session tokens, and device identity are sealed under the active Windows user account via `CryptProtectData` (`DPAPISecretBackend`). On macOS, secrets are stored directly inside the user's login Keychain via `/usr/bin/security` (`AppleKeychainSecretBackend`), with zero plaintext keys written to disk.
 3. **AES-256-GCM Embeddings:** Every facial embedding is encrypted with a fresh 96-bit random nonce (`os.urandom(12)`) and authenticated against canonical Additional Authenticated Data (AAD) containing `user_id`, `profile_id`, `embedding_id`, and `model_version`.
 4. **Cross-Device Key Recovery (`user_key_vault`):** To restore encrypted profiles on another computer without exposing plaintext keys to the cloud, the DEK can be wrapped using a user-supplied recovery passphrase (minimum 12 characters with >= 3 character classes) via `PBKDF2-HMAC-SHA256` (600,000 iterations) + AES-256-GCM.
 

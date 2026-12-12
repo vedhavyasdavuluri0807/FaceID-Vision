@@ -58,8 +58,9 @@ class DevicesPage(QWidget):
         t_layout = QVBoxLayout(this_card)
         t_layout.setContentsMargins(16, 14, 16, 14)
         t_layout.setSpacing(4)
-        t_title = QLabel("This Device (Windows DPAPI Sealed)")
+        t_title = QLabel("This Device (OS Keystore Sealed)")
         t_title.setProperty("class", "section-title")
+        self._this_title_label = t_title
         self.this_device_label = QLabel("")
         self.this_device_label.setStyleSheet(f"color: {COBALT_BLUE}; font-size: 12px;")
         self.this_fp_label = QLabel("")
@@ -96,8 +97,13 @@ class DevicesPage(QWidget):
         self.refresh_btn.clicked.connect(self.refresh_devices_requested.emit)
         self.revoke_btn.clicked.connect(self._on_revoke)
 
-    def set_current_device(self, identity: DeviceIdentity) -> None:
+    def set_current_device(
+        self,
+        identity: DeviceIdentity,
+        backend_name: str = "OS Keystore",
+    ) -> None:
         self._current_device_id = identity.device_id
+        self._this_title_label.setText(f"This Device ({backend_name} Sealed)")
         self.this_device_label.setText(
             f"{identity.device_name} · {identity.platform_name} · ID {identity.device_id}"
         )

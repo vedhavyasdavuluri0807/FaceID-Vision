@@ -22,7 +22,7 @@ APP_STYLESHEET = f"""
 QWidget {{
     background-color: {BLACK_BG};
     color: {TEXT_PRIMARY};
-    font-family: "Segoe UI", "Inter", sans-serif;
+    font-family: -apple-system, "SF Pro Text", "Helvetica Neue", "Segoe UI", "Inter", sans-serif;
     font-size: 13px;
 }}
 

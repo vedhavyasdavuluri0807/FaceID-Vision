@@ -98,7 +98,7 @@ class DashboardPage(QWidget):
         ob_hdr.addWidget(self.ob_dismiss_btn)
         ob_layout.addLayout(ob_hdr)
 
-        self.step1_label = QLabel("✓ Step 1: Local Windows DPAPI encryption vault initialized.")
+        self.step1_label = QLabel("✓ Step 1: Local OS keystore encryption vault initialized.")
         self.step2_label = QLabel("○ Step 2: Sign in to Supabase (optional) or use local offline-first mode.")
         self.step3_label = QLabel("○ Step 3: Set a 12+ character recovery passphrase on Login / Key Vault.")
         self.step4_label = QLabel("○ Step 4: Register your first face with explicit consent on Register Face.")
@@ -120,7 +120,7 @@ class DashboardPage(QWidget):
         guarantees = [
             "• Local-first CPU inference (YuNet + SFace) — zero video frames or raw photos leave this device.",
             "• Embeddings encrypted with AES-256-GCM (unique 96-bit nonces + AAD metadata binding).",
-            "• Local secrets (DEK, device identity, session) sealed under Windows DPAPI.",
+            "• Local secrets (DEK, device identity, session) sealed under Windows DPAPI or Apple Keychain.",
             "• Explicit informed consent required before registration; instant consent withdrawal & deletion supported.",
             "• Unknown faces are labeled 'Unknown' and never automatically enrolled.",
             "• Advisory note: Facial recognition is for personalization/identification assistance, not security-grade auth.",
@@ -164,7 +164,7 @@ class DashboardPage(QWidget):
         self.offline_policy_tile.set_value(offline_auth_status, offline_auth_note)
 
         is_cloud = cloud_status == "Connected"
-        self.step1_label.setText("✓ Step 1: Local Windows DPAPI encryption vault initialized.")
+        self.step1_label.setText("✓ Step 1: Local OS keystore encryption vault initialized.")
         self.step2_label.setText(
             "✓ Step 2: Signed into Supabase cloud sync."
             if is_cloud
